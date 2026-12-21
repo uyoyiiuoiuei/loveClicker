@@ -1,16 +1,17 @@
 import { COMBO_TIERS, PREMIUM_SURPRISE_DELAY_MS, QUESTS, SAVE_KEY, SYNERGY_STEP, createInitialState } from './constants';
 import { ComboTier, GameState, QuestDef, RecommendedCandidate, UpgradeItem } from './types';
+import { ACHIEVEMENTS, ACHIEVEMENT_SYNERGY_STEP, getUnlockedAchievementCount } from './achievements';
 
-export function getSynergyBonus(synergy: number): number {
-  return synergy * SYNERGY_STEP;
+export function getSynergyBonus(state: Pick<GameState, 'synergy' | 'achievements'>): number {
+  return state.synergy * SYNERGY_STEP + getUnlockedAchievementCount(state) * ACHIEVEMENT_SYNERGY_STEP;
 }
 
-export function getSynergyMult(synergy: number): number {
-  return 1 + getSynergyBonus(synergy);
+export function getSynergyMult(state: Pick<GameState, 'synergy' | 'achievements'>): number {
+  return 1 + getSynergyBonus(state);
 }
 
-export function getUpgradeValue(u: UpgradeItem, synergy: number): number {
-  return u.value * getSynergyMult(synergy);
+export function getUpgradeValue(u: UpgradeItem, state: Pick<GameState, 'synergy' | 'achievements'>): number {
+  return u.value * getSynergyMult(state);
 }
 
 export function formatNumber(n: number, showDecimals = false): string {
@@ -126,7 +127,7 @@ export function getRecommendedCandidates(
     if (state.recommendMode === 'click' && u.type !== 'click') continue;
     if (state.recommendMode === 'passive' && u.type !== 'auto') continue;
 
-    const gained = getUpgradeValue(u, state.synergy);
+    const gained = getUpgradeValue(u, state);
     const deltaDps =
       u.type === 'click'
         ? gained * clickBuff * debuff * effCombo * expectedCritFactor * assumedCps
@@ -176,7 +177,7 @@ export function getRecommendedCandidates(
       canAfford,
       progressPct,
       etaSec,
-      synergyBoosted: state.synergy > 0,
+      synergyBoosted: getSynergyBonus(state) > 0,
       scoreRank,
     });
   }
@@ -322,6 +323,26 @@ export function loadSavedState(): GameState {
     }
     base.stats.questsDone = base.claimedQuestIds.length;
 
+    // Альбом достижений: берём только известные id с корректным временем
+    const validAchievements = new Set(ACHIEVEMENTS.map((a) => a.id));
+    base.achievements = {};
+    if (data.achievements && typeof data.achievements === 'object' && !Array.isArray(data.achievements)) {
+      for (const [id, at] of Object.entries(data.achievements as Record<string, unknown>)) {
+        if (validAchievements.has(id) && typeof at === 'number' && Number.isFinite(at)) {
+          base.achievements[id] = at;
+        }
+      }
+    }
+    base.achievementsSeen = Array.isArray(data.achievementsSeen)
+      ? Array.from(
+          new Set(
+            (data.achievementsSeen as unknown[]).filter(
+              (id): id is string => typeof id === 'string' && id in base.achievements
+            )
+          )
+        )
+      : [];
+
     // Миграция: шестой подарок уже куплен, а сюрприз ещё не сработал — запускаем отсчёт заново
     const sixthOwned = base.gifts.find((g) => g.id === 'g6')?.owned;
     if (sixthOwned && !base.legendUnlocked && !(base.legendUnlockAt > 0)) {
@@ -360,6 +381,8 @@ export function saveGameState(state: GameState): void {
         gifts: state.gifts.map((g) => ({ id: g.id, owned: g.owned })),
         stats: state.stats,
         claimedQuestIds: state.claimedQuestIds,
+        achievements: state.achievements,
+        achievementsSeen: state.achievementsSeen,
         recommendMode: state.recommendMode,
         comboEnabled: state.comboEnabled,
         heartSkin: state.heartSkin,

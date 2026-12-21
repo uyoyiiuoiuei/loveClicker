@@ -11,6 +11,10 @@ import { RecommendedWidget } from './components/RecommendedWidget';
 import { SettingsMenu } from './components/SettingsMenu';
 import { ShopScreen } from './components/ShopScreen';
 import { SurpriseReveal } from './components/SurpriseReveal';
+import { AlbumScreen } from './components/AlbumScreen';
+import { AchievementViewer } from './components/AchievementViewer';
+import { AchievementToast } from './components/AchievementToast';
+import { ACHIEVEMENTS, getAchievementProgress } from './game/achievements';
 import { soundManager } from './game/audio';
 import {
   BLESSINGS,
@@ -138,6 +142,10 @@ export function App() {
   const [legendFinaleOpen, setLegendFinaleOpen] = useState(false);
   const [surpriseOpen, setSurpriseOpen] = useState(false);
   const surpriseFiredRef = useRef(false);
+
+  // 📸 Альбом достижений
+  const [achievementViewerId, setAchievementViewerId] = useState<string | null>(null);
+  const [achievementToasts, setAchievementToasts] = useState<string[]>([]);
 
   // ---------- Helpers for floating effects ----------
   const showBanner = useCallback(
@@ -353,7 +361,7 @@ export function App() {
       ensureMusicStartedOnce();
       soundManager.play('buyUpg', 0.6);
 
-      const gained = getUpgradeValue(target, s.synergy);
+      const gained = getUpgradeValue(target, s);
       const nextOwned = target.owned + 1;
       const nextCost = Math.ceil(target.baseCost * Math.pow(target.growth, nextOwned));
 
@@ -576,6 +584,59 @@ export function App() {
     [claimQuests]
   );
 
+  // ---------- 📸 Достижения: выдаются автоматически при выполнении условия ----------
+  useEffect(() => {
+    const s = stateRef.current;
+    const newly = ACHIEVEMENTS.filter(
+      (a) => !s.achievements[a.id] && getAchievementProgress(a, s).met
+    );
+    if (!newly.length) return;
+    const t = Date.now();
+    const achievements = { ...s.achievements };
+    newly.forEach((a) => {
+      achievements[a.id] = t;
+    });
+    const next: GameState = { ...s, achievements };
+    stateRef.current = next;
+    setState(next);
+    saveGameState(next);
+    setAchievementToasts((q) => [...q, ...newly.map((a) => a.id)]);
+    soundManager.play('buyGift', 0.75);
+    spawnConfetti(50);
+  }, [
+    state.upgrades,
+    state.crits,
+    state.perSec,
+    state.gifts,
+    state.stats.rocketsHit,
+    state.stats.rainCaught,
+    spawnConfetti,
+  ]);
+
+  // Уведомление висит 6 секунд, затем показывается следующее из очереди
+  useEffect(() => {
+    if (!achievementToasts.length) return;
+    const t = window.setTimeout(() => setAchievementToasts((q) => q.slice(1)), 6000);
+    return () => window.clearTimeout(t);
+  }, [achievementToasts]);
+
+  const markAchievementSeen = useCallback((id: string) => {
+    setState((prev) => {
+      if (prev.achievementsSeen.includes(id) || !prev.achievements[id]) return prev;
+      const next: GameState = { ...prev, achievementsSeen: [...prev.achievementsSeen, id] };
+      saveGameState(next);
+      return next;
+    });
+  }, []);
+
+  const openAchievementFromToast = useCallback(() => {
+    const id = achievementToasts[0];
+    setAchievementToasts((q) => q.slice(1));
+    if (!id) return;
+    setActiveTab('album');
+    setAchievementViewerId(id);
+  }, [achievementToasts]);
+
   // ---------- Random Events ----------
   const goldTimerRef = useRef<number | null>(null);
   const goldExpireRef = useRef<number | null>(null);
@@ -670,15 +731,20 @@ export function App() {
     (item: RainHeartItem, rect: DOMRect) => {
       setRainHearts((prev) => prev.filter((x) => x.id !== item.id));
       soundManager.play('click', 0.45);
-      setState((prev) => ({
-        ...prev,
-        score: prev.score + item.value,
-        stats: {
-          ...prev.stats,
-          totalEarned: prev.stats.totalEarned + item.value,
-          rainCaught: prev.stats.rainCaught + 1,
-        },
-      }));
+      setState((prev) => {
+        const next: GameState = {
+          ...prev,
+          score: prev.score + item.value,
+          stats: {
+            ...prev.stats,
+            totalEarned: prev.stats.totalEarned + item.value,
+            rainCaught: prev.stats.rainCaught + 1,
+          },
+        };
+        stateRef.current = next;
+        saveGameState(next);
+        return next;
+      });
       spawnPop(rect.left + rect.width / 2, rect.top, `+${formatNumber(item.value)}`, 'gold');
     },
     [spawnPop]
@@ -988,6 +1054,8 @@ export function App() {
     setPops([]);
     setPassivePops([]);
     setQuestsModalOpen(false);
+    setAchievementViewerId(null);
+    setAchievementToasts([]);
     setLegendFinaleOpen(false);
     setModal((m) => ({ ...m, open: false, isLegendUnlock: false, isReread: false }));
     setActiveTab('clicker');
@@ -1007,6 +1075,13 @@ export function App() {
   );
 
   const affordableCount = useMemo(() => countAffordable(state), [state]);
+
+  // 📸 Бейдж вкладки «Альбом» — новые, ещё не просмотренные карточки
+  const albumBadge = Object.keys(state.achievements).filter(
+    (id) => !state.achievementsSeen.includes(id)
+  ).length;
+  const unlockedAchievements = ACHIEVEMENTS.filter((a) => state.achievements[a.id]);
+  const toastAchievement = ACHIEVEMENTS.find((a) => a.id === achievementToasts[0]) ?? null;
 
   const effComboMult = state.comboEnabled ? comboTier.mult : 1;
   const expectedCritFactor = 1 + Math.min(1, state.critChance * critBuff) * (state.critMult - 1);
@@ -1065,8 +1140,9 @@ export function App() {
   const questReady = activeQuest ? questProgress >= activeQuest.target : false;
   const visibleGifts = state.gifts.filter((g) => !g.legend || state.legendUnlocked || g.owned);
 
-  const synergyBonusPct = Math.round(getSynergyBonus(state.synergy) * 100);
-  const synergyMultStr = '×' + getSynergyMult(state.synergy).toFixed(2);
+  const synergyBonusPct = Math.round(getSynergyBonus(state) * 100);
+  const synergyMult = getSynergyMult(state);
+  const synergyMultStr = '×' + synergyMult.toFixed(2);
 
   return (
     <div className={`relative min-h-screen w-full pb-28 pt-14 sm:pt-5 px-3.5 sm:px-6 ${shaking ? 'app-shake' : ''}`}>
@@ -1188,12 +1264,13 @@ export function App() {
             )}
           </div>
 
-          {/* Tabs: Кликер | Магазин (with affordable count badge!) */}
-          <div className="grid grid-cols-2 gap-2 w-full max-w-[420px] mb-4">
+          {/* Tabs: Кликер | Магазин | Альбом */}
+          <div className="grid grid-cols-3 gap-1.5 w-full max-w-[440px] mb-4">
             <button
               type="button"
+              data-tab="clicker"
               onClick={() => setActiveTab('clicker')}
-              className={`py-2.5 px-4 rounded-xl text-sm font-bold border transition-all cursor-pointer ${
+              className={`py-2.5 px-1.5 rounded-xl text-[13px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
                 activeTab === 'clicker'
                   ? 'bg-[#ff8ab8]/20 border-[#ff8ab8]/65 text-white shadow-[0_4px_18px_rgba(255,92,154,0.2)]'
                   : 'bg-white/[0.055] border-[#ff8ab8]/20 text-[#b8a8c8] hover:text-white hover:bg-white/[0.09]'
@@ -1203,8 +1280,9 @@ export function App() {
             </button>
             <button
               type="button"
+              data-tab="shop"
               onClick={() => setActiveTab('shop')}
-              className={`relative py-2.5 px-4 rounded-xl text-sm font-bold border transition-all cursor-pointer flex items-center justify-center gap-2 ${
+              className={`relative py-2.5 px-1.5 rounded-xl text-[13px] font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'shop'
                   ? 'bg-[#ff8ab8]/20 border-[#ff8ab8]/65 text-white shadow-[0_4px_18px_rgba(255,92,154,0.2)]'
                   : 'bg-white/[0.055] border-[#ff8ab8]/20 text-[#b8a8c8] hover:text-white hover:bg-white/[0.09]'
@@ -1212,8 +1290,25 @@ export function App() {
             >
               <span>🛒 Магазин</span>
               {affordableCount > 0 && (
-                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-black bg-gradient-to-r from-[#ff4d8f] to-[#ff8ab8] text-white shadow-[0_0_10px_rgba(255,92,154,0.65)] tabular">
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10.5px] font-black bg-gradient-to-r from-[#ff4d8f] to-[#ff8ab8] text-white shadow-[0_0_10px_rgba(255,92,154,0.65)] tabular">
                   {affordableCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              data-tab="album"
+              onClick={() => setActiveTab('album')}
+              className={`relative py-2.5 px-1.5 rounded-xl text-[13px] font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'album'
+                  ? 'bg-[#ff8ab8]/20 border-[#ff8ab8]/65 text-white shadow-[0_4px_18px_rgba(255,92,154,0.2)]'
+                  : 'bg-white/[0.055] border-[#ff8ab8]/20 text-[#b8a8c8] hover:text-white hover:bg-white/[0.09]'
+              }`}
+            >
+              <span>📸 Альбом</span>
+              {albumBadge > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10.5px] font-black bg-gradient-to-r from-[#ffd06a] to-[#ffb84d] text-[#2d1b3d] shadow-[0_0_10px_rgba(255,208,106,0.65)] tabular">
+                  {albumBadge}
                 </span>
               )}
             </button>
@@ -1246,7 +1341,7 @@ export function App() {
                 {/* Рекомендованный апгрейд */}
                 <RecommendedWidget
                   score={state.score}
-                  synergy={state.synergy}
+                  synergyMult={synergyMult}
                   mode={state.recommendMode}
                   onModeChange={handleRecommendModeChange}
                   candidates={recommendedList}
@@ -1366,7 +1461,7 @@ export function App() {
                 </div>
               </div>
             </div>
-          ) : (
+          ) : activeTab === 'shop' ? (
             <ShopScreen
               state={state}
               synergyPulseKey={synergyPulseKey}
@@ -1375,6 +1470,8 @@ export function App() {
               onBuyCrit={buyCrit}
               onGiftAction={handleGiftAction}
             />
+          ) : (
+            <AlbumScreen state={state} onOpen={setAchievementViewerId} />
           )}
         </section>
 
@@ -1382,7 +1479,7 @@ export function App() {
         <div className="hidden lg:block sticky top-5 pt-12 2xl:pt-4">
           <RecommendedWidget
             score={state.score}
-            synergy={state.synergy}
+            synergyMult={synergyMult}
             mode={state.recommendMode}
             onModeChange={handleRecommendModeChange}
             candidates={recommendedList}
@@ -1430,6 +1527,23 @@ export function App() {
         priceLabel={formatNumber(premiumGift?.cost ?? 2500000)}
         onBurst={handleSurpriseBurst}
         onClaim={handleClaimPremium}
+      />
+
+      {/* 📸 Просмотр карточки достижения */}
+      {achievementViewerId && unlockedAchievements.length > 0 && (
+        <AchievementViewer
+          items={unlockedAchievements}
+          startId={achievementViewerId}
+          onClose={() => setAchievementViewerId(null)}
+          onSeen={markAchievementSeen}
+        />
+      )}
+
+      {/* 🏆 Уведомление «Достижение получено» */}
+      <AchievementToast
+        achievement={toastAchievement}
+        onOpen={openAchievementFromToast}
+        onClose={() => setAchievementToasts((q) => q.slice(1))}
       />
 
       {/* Floating Effects, Random Events, Modals & Finale */}

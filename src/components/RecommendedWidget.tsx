@@ -1,11 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { ArrowRight, Clock, Gift, Radio, Sparkles, TrendingUp } from 'lucide-react';
 import { GameStats, GiftItem, RecommendMode, RecommendedCandidate } from '../game/types';
-import { formatETA, formatNumber, getSynergyMult } from '../game/utils';
+import { formatETA, formatNumber } from '../game/utils';
 
 interface RecommendedWidgetProps {
   score: number;
-  synergy: number;
+  synergyMult: number;
   mode: RecommendMode;
   onModeChange: (mode: RecommendMode) => void;
   candidates: RecommendedCandidate[];
@@ -41,7 +41,7 @@ function getTagClasses(tone: RecommendedCandidate['reasonTone']) {
 
 export const RecommendedWidget: React.FC<RecommendedWidgetProps> = ({
   score,
-  synergy,
+  synergyMult,
   mode,
   onModeChange,
   candidates,
@@ -61,7 +61,6 @@ export const RecommendedWidget: React.FC<RecommendedWidgetProps> = ({
 
   const top = candidates[0] ?? null;
   const runnerUp = candidates[1] ?? null;
-  const synergyMult = getSynergyMult(synergy);
 
   const handleBuy = (item: RecommendedCandidate, el?: HTMLElement | null) => {
     if (!item.canAfford) return;

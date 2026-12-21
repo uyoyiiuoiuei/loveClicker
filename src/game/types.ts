@@ -2,7 +2,7 @@ export type UpgradeType = 'click' | 'auto';
 export type CritType = 'chance' | 'mult';
 export type BuffType = 'click' | 'auto' | 'crit' | null;
 export type RecommendMode = 'auto' | 'click' | 'passive';
-export type TabId = 'clicker' | 'shop';
+export type TabId = 'clicker' | 'shop' | 'album';
 export type HeartSkin = 'crystal' | 'gem' | 'neon' | 'classic';
 export type QuestCategory =
   | 'Старт'
@@ -87,6 +87,10 @@ export interface GameState {
   gifts: GiftItem[];
   stats: GameStats;
   claimedQuestIds: string[];
+  /** Альбом: полученные достижения (id → время получения) */
+  achievements: Record<string, number>;
+  /** Альбом: достижения, которые уже посмотрели (для бейджа «новое») */
+  achievementsSeen: string[];
   recommendMode: RecommendMode;
   comboEnabled: boolean;
   heartSkin: HeartSkin;

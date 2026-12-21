@@ -1,6 +1,7 @@
 import React from 'react';
 import { Sparkles, Star } from 'lucide-react';
 import { SYNERGY_STEP } from '../game/constants';
+import { ACHIEVEMENT_SYNERGY_STEP, getUnlockedAchievementCount } from '../game/achievements';
 import { GameState, GiftItem, RecommendedCandidate } from '../game/types';
 import { formatNumber, getSynergyBonus, getSynergyMult, getUpgradeValue } from '../game/utils';
 
@@ -21,9 +22,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   onBuyCrit,
   onGiftAction,
 }) => {
-  const synergyBonusPct = Math.round(getSynergyBonus(state.synergy) * 100);
-  const synergyMult = getSynergyMult(state.synergy);
+  const synergyBonusPct = Math.round(getSynergyBonus(state) * 100);
+  const synergyMult = getSynergyMult(state);
   const synergyStepPct = Math.round(SYNERGY_STEP * 100);
+  const albumBonusPct = Math.round(getUnlockedAchievementCount(state) * ACHIEVEMENT_SYNERGY_STEP * 100);
 
   return (
     <div className="w-full max-w-[460px] mx-auto flex flex-col">
@@ -46,6 +48,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           <div className="text-[11px] text-[#c8b8d8] leading-relaxed tabular">
             Каждая покупка апгрейда усиливает все следующие на{' '}
             <b className="text-[#c4b5fd]">+{synergyStepPct}%</b>.<br />
+            Фото в альбоме: <b className="text-[#ffd06a]">+{albumBonusPct}%</b> к синергии<br />
             Куплено: <b className="text-[#c4b5fd]">{state.synergy}</b> &nbsp;·&nbsp; следующий даст{' '}
             <b className="text-[#c4b5fd]">×{synergyMult.toFixed(2)}</b>
           </div>
@@ -57,7 +60,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         {state.upgrades.map((u) => {
           const canAfford = state.score >= u.cost;
           const isTop = topRecommended?.kind === 'upgrade' && topRecommended.id === u.id;
-          const val = formatNumber(getUpgradeValue(u, state.synergy), true);
+          const val = formatNumber(getUpgradeValue(u, state), true);
           const desc = u.type === 'click' ? `+${val} за клик` : `+${val} сердечек/сек`;
           const pct = Math.min(100, (state.score / u.cost) * 100);
 
@@ -100,7 +103,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                         <Star className="w-2.5 h-2.5 fill-current" /> Лучший
                       </span>
                     )}
-                    {state.synergy > 0 && (
+                    {synergyBonusPct > 0 && (
                       <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#a78bfa]/25 text-[#ddd6fe] tabular">
                         <Sparkles className="w-2.5 h-2.5" /> ×{synergyMult.toFixed(2)}
                       </span>

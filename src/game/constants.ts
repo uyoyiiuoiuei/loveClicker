@@ -639,6 +639,8 @@ export function createInitialState(): GameState {
       questsDone: 0,
     },
     claimedQuestIds: [],
+    achievements: {},
+    achievementsSeen: [],
     recommendMode: 'auto',
     comboEnabled: true,
     heartSkin: 'crystal',

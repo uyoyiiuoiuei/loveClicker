@@ -50,7 +50,9 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './src/App';
 import { QUESTS, createInitialState, SAVE_KEY } from './src/game/constants';
-import { getReadyQuests, getRecommendedCandidates, loadSavedState, saveGameState } from './src/game/utils';
+import { getReadyQuests, getRecommendedCandidates, getSynergyBonus, getSynergyMult, getUpgradeValue, loadSavedState, saveGameState } from './src/game/utils';
+import { ACHIEVEMENTS, ALBUM_SIZE, getUnlockedAchievementCount } from './src/game/achievements';
+const readSave = () => JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
@@ -100,6 +102,17 @@ ok(
   'найдено ' + QUESTS.filter((q) => q.category === 'История').length
 );
 ok('дробные награды не округлены', questById.get('q1')?.reward === 2.5 && questById.get('q3')?.reward === 6.5);
+// Баланс возвращён к исходному
+const giftCosts = initial.gifts.map((g) => g.cost);
+ok('цены подарков вернулись к исходным: 2K → 100K → 2.5M',
+  giftCosts.join(',') === '2000,10000,50000,150000,400000,1000000,2500000');
+ok('множитель крита «Удар по яйцам» вернулся к +0.5',
+  initial.crits.find((c) => c.id === 'c2')?.value === 0.5);
+ok('рост цен апгрейдов вернулся к исходному',
+  initial.upgrades.map((u) => u.growth).join(',') === '1.45,1.5,1.5,1.45,1.5,1.6');
+ok('подсказки подарков сохранены',
+  initial.gifts[0].hint.includes('какать') && initial.gifts[2].hint.includes('мяу') &&
+  initial.gifts[3].hint === 'Клоун' && initial.gifts[5].hint.includes('🎵'));
 
 // Подарки полностью исключены из рекомендаций, даже если они доступны и премиум открыт.
 const giftRich = createInitialState();
@@ -180,7 +193,8 @@ const journalBtn = Array.from(document.querySelectorAll('button')).find((b) =>
 );
 if (journalBtn) {
   await click(journalBtn);
-  ok('журнал показывает 100 целей', text().includes('#100') && text().includes('Двадцатка по всем фронтам'));
+  ok('журнал показывает 100 целей',
+    text().includes('#100') && document.querySelectorAll('[data-quest-id]').length === 100);
   const laterQuestButton = document.querySelector('[data-quest-id="q5"] button[data-action="claim-quest"]');
   ok('можно забрать пятый квест до второго', !!laterQuestButton);
   if (laterQuestButton) {
@@ -264,6 +278,188 @@ await act(async () => {
   await sleep(30);
 });
 ok('после перезагрузки награды сохраняются', loadSavedState().claimedQuestIds.length === 5);
+
+// --- 4.3. 📸 Альбом достижений ---
+ok('в альбоме 10 мест и все 10 достижений заполнены', ALBUM_SIZE === 10 && ACHIEVEMENTS.length === 10);
+const expectedTitles = [
+  'Хочу кушать..',
+  'Браслетики',
+  'Блин, мы такие крутые',
+  'Любовь',
+  'Ура, пожрали говна',
+  'Ночька',
+  'Реальная вонь',
+  'Яйки мы любим',
+  'Дизлайк',
+  'Ыыы',
+];
+ok('названия всех 10 достижений совпадают',
+  ACHIEVEMENTS.map((a) => a.title).join('|') === expectedTitles.join('|'));
+const synergySeed = createInitialState();
+ok('на старте синергия x1.00', getSynergyMult(synergySeed) === 1);
+synergySeed.achievements = { a1: Date.now(), a2: Date.now(), unused: Date.now() };
+ok('каждое реальное фото добавляет 10% синергии',
+  getUnlockedAchievementCount(synergySeed) === 2 &&
+  Math.round(getSynergyBonus(synergySeed) * 100) === 20 &&
+  getSynergyMult(synergySeed) === 1.2);
+synergySeed.synergy = 5;
+ok('фото суммируются с обычной синергией +2% за апгрейд',
+  Math.abs(getSynergyMult(synergySeed) - 1.3) < 0.000001);
+ok('значение следующего апгрейда учитывает бонус фото',
+  Math.abs(getUpgradeValue(synergySeed.upgrades[0], synergySeed) - 1.3) < 0.000001);
+const achSeed = createInitialState();
+achSeed.score = 1500;
+achSeed.upgrades = achSeed.upgrades.map((u) =>
+  u.id === 'cat' ? { ...u, owned: 2 } : u.id === 'tablet' ? { ...u, owned: 7 } : u
+);
+achSeed.perSec = 50;
+localStorage.setItem(SAVE_KEY, JSON.stringify(achSeed));
+container = document.getElementById('root');
+root = createRoot(container);
+await act(async () => {
+  root.render(React.createElement(App));
+  await sleep(80);
+});
+let achSave = readSave();
+ok('достижения 1 и 2 выданы автоматически',
+  !!achSave.achievements?.a1 && !!achSave.achievements?.a2);
+ok('невыполненные достижения не выданы',
+  !achSave.achievements?.a3 && !achSave.achievements?.a4 && !achSave.achievements?.a5 &&
+  !achSave.achievements?.a6 && !achSave.achievements?.a7 && !achSave.achievements?.a8 &&
+  !achSave.achievements?.a9 && !achSave.achievements?.a10);
+ok('два открытых фото дают +20% к синергии без повторной покупки',
+  getSynergyMult(loadSavedState()) === 1.2);
+ok('рекомендация тоже учитывает фото',
+  getRecommendedCandidates(loadSavedState(), 1, Date.now(), 1).some(
+    (r) => r.kind === 'upgrade' && r.id === 'brush' && r.effectText.includes('+1.2') && r.synergyBoosted
+  ));
+ok('показано уведомление о достижении', !!document.querySelector('[data-testid="achievement-toast"]'));
+ok('бейдж вкладки показывает 2 новых', (document.querySelector('[data-tab="album"]')?.textContent || '').includes('2'));
+
+await click(document.querySelector('[data-tab="album"]'));
+ok('альбом показывает 10 карточек', document.querySelectorAll('[data-achievement-slot]').length === 10);
+ok('2 открыты, 8 закрыты, 0 пустых',
+  document.querySelectorAll('[data-state="unlocked"]').length === 2 &&
+  document.querySelectorAll('[data-state="locked"]').length === 8 &&
+  document.querySelectorAll('[data-state="empty"]').length === 0);
+ok('альбом показывает бонус +10% за фото и суммарные +20%',
+  (document.querySelector('main section')?.textContent || '').includes('Каждое фото даёт +10% к синергии. Бонус альбома: +20%'));
+ok('у открытой карточки нет строки с датой получения',
+  !(document.querySelector('[data-achievement-slot="a1"]')?.textContent || '').includes('Получено'));
+ok('закрытая карточка показывает прогресс',
+  (document.querySelector('[data-achievement-slot="a4"]')?.textContent || '').includes('50 / 100'));
+const lockedCards = Array.from(document.querySelectorAll('[data-state="locked"]'));
+const emojiRe = /\\p{Extended_Pictographic}/u;
+ok('на закрытых карточках нет эмодзи — только замочек',
+  lockedCards.length === 8 &&
+  lockedCards.every((el) => !emojiRe.test(el.textContent || '')) &&
+  lockedCards.every((el) => el.querySelector('svg.lucide-lock')));
+
+const a1Card = document.querySelector('[data-achievement-slot="a1"]');
+if (a1Card) await click(a1Card);
+ok('карточка открывается крупно', !!document.querySelector('[data-testid="achievement-viewer"]'));
+ok('в просмотре нет даты, указан бонус синергии',
+  !(document.querySelector('[data-testid="achievement-viewer"]')?.textContent || '').includes('Получено') &&
+  (document.querySelector('[data-testid="achievement-viewer"]')?.textContent || '').includes('+10% к синергии'));
+await act(async () => { await sleep(30); });
+ok('после просмотра карточка отмечена', readSave().achievementsSeen?.includes('a1'));
+const closeAch = document.querySelector('[data-testid="achievement-viewer"] button[aria-label="Закрыть"]');
+if (closeAch) await click(closeAch);
+ok('просмотр закрывается', !document.querySelector('[data-testid="achievement-viewer"]'));
+await click(document.querySelector('[data-tab="shop"]'));
+ok('магазин показывает общий бонус с фотографиями',
+  (document.querySelector('main section')?.textContent || '').includes('Синергия +20%') &&
+  (document.querySelector('main section')?.textContent || '').includes('Фото в альбоме: +20%'));
+const brushCard = Array.from(document.querySelectorAll('main section button')).find(
+  (el) => (el.textContent || '').includes('Посиделки на качелях')
+);
+ok('покупка апгрейда доступна при открытых фото', !!brushCard && !brushCard.disabled);
+if (brushCard) await click(brushCard);
+const afterPhotoPurchase = loadSavedState();
+ok('реальная покупка дала +1.2 за клик, а не +1',
+  Math.abs(afterPhotoPurchase.perClick - 2.2) < 0.000001);
+ok('после покупки синергия стала +22%',
+  Math.abs(getSynergyMult(afterPhotoPurchase) - 1.22) < 0.000001 &&
+  (document.querySelector('main section')?.textContent || '').includes('Синергия +22%'));
+await act(async () => {
+  root.unmount();
+  await sleep(30);
+});
+ok('достижения сохраняются после перезагрузки', Object.keys(loadSavedState().achievements).length === 2);
+ok('бонус фотографий сохраняется после перезагрузки',
+  Math.abs(getSynergyMult(loadSavedState()) - 1.22) < 0.000001);
+
+// Получение фото во время игры: бонус должен появиться сразу после нужной покупки.
+const oneSandwich = createInitialState();
+oneSandwich.score = 5000;
+oneSandwich.synergy = 1;
+oneSandwich.perSec = 4;
+oneSandwich.upgrades = oneSandwich.upgrades.map((u) =>
+  u.id === 'cat' ? { ...u, owned: 1, cost: 525 } : u
+);
+localStorage.setItem(SAVE_KEY, JSON.stringify(oneSandwich));
+container = document.getElementById('root');
+root = createRoot(container);
+await act(async () => {
+  root.render(React.createElement(App));
+  await sleep(50);
+});
+await click(document.querySelector('[data-tab="shop"]'));
+const secondSandwich = Array.from(document.querySelectorAll('main section button')).find(
+  (el) => (el.textContent || '').includes('Бутерброд из Умки')
+);
+ok('второй бутерброд доступен для покупки', !!secondSandwich && !secondSandwich.disabled);
+if (secondSandwich) await click(secondSandwich);
+const earnedPhoto = loadSavedState();
+ok('при покупке второго бутерброда автоматически открывается фото',
+  !!earnedPhoto.achievements.a1);
+ok('новое фото сразу даёт +10% сверх синергии двух апгрейдов',
+  Math.abs(getSynergyMult(earnedPhoto) - 1.14) < 0.000001 &&
+  (document.querySelector('main section')?.textContent || '').includes('Синергия +14%'));
+const nextBrush = Array.from(document.querySelectorAll('main section button')).find(
+  (el) => (el.textContent || '').includes('Посиделки на качелях')
+);
+if (nextBrush) await click(nextBrush);
+ok('следующая покупка уже усилена новым фото',
+  Math.abs(loadSavedState().perClick - 2.14) < 0.000001);
+await act(async () => {
+  root.unmount();
+  await sleep(30);
+});
+
+// Проверка условий новых достижений a6..a10 (ночька, ракета/Дмитрий Аммераханов, яйки 15, подарок №4, 10 падающих сердечек)
+const newAchSeed = createInitialState();
+newAchSeed.score = 300000;
+newAchSeed.upgrades = newAchSeed.upgrades.map((u) => (u.id === 'night' ? { ...u, owned: 15 } : u));
+newAchSeed.crits = newAchSeed.crits.map((c) => (c.id === 'c2' ? { ...c, owned: 15 } : c));
+newAchSeed.stats.rocketsHit = 1;
+newAchSeed.stats.rainCaught = 10;
+localStorage.setItem(SAVE_KEY, JSON.stringify(newAchSeed));
+container = document.getElementById('root');
+root = createRoot(container);
+await act(async () => {
+  root.render(React.createElement(App));
+  await sleep(60);
+});
+let newAchSave = loadSavedState();
+ok('a6, a7, a8, a10 выданы по своим условиям (+a3 за 10 ударов)',
+  !!newAchSave.achievements.a6 &&
+  !!newAchSave.achievements.a7 &&
+  !!newAchSave.achievements.a8 &&
+  !!newAchSave.achievements.a10 &&
+  !!newAchSave.achievements.a3 &&
+  !newAchSave.achievements.a9);
+await click(document.querySelector('[data-tab="shop"]'));
+const g4card = Array.from(document.querySelectorAll('button')).find((b) =>
+  (b.textContent || '').includes('Подарок №4')
+);
+if (g4card) await click(g4card);
+newAchSave = loadSavedState();
+ok('открытие Подарка №4 сразу выдаёт достижение Дизлайк (a9)', !!newAchSave.achievements.a9);
+await act(async () => {
+  root.unmount();
+  await sleep(30);
+});
 
 // --- 4.5. Покупка 5-го и 6-го подарков через магазин ---
 const preSixth = createInitialState();
